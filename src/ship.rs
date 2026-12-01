@@ -65,7 +65,10 @@ async fn ship_once(
         None => {
             let start = db.max_capture_id()?;
             db.save_ship_cursor(start)?;
-            tracing::info!(vanaf_capture = start, "shipper start bij de nieuwste capture");
+            tracing::info!(
+                vanaf_capture = start,
+                "shipper start bij de nieuwste capture"
+            );
             start
         }
     };
@@ -131,7 +134,9 @@ pub async fn run(
     };
     let token = cfg.resolved_token();
     if token.is_none() {
-        tracing::warn!("geen CAPTURE_INGEST_TOKEN of ship.auth_token: Foundation Gateway weigert zonder Bearer-token");
+        tracing::warn!(
+            "geen CAPTURE_INGEST_TOKEN of ship.auth_token: Foundation Gateway weigert zonder Bearer-token"
+        );
     }
     tracing::info!(endpoint = cfg.endpoint, "shipper actief");
 
@@ -142,11 +147,19 @@ pub async fn run(
             Ok(n) => {
                 if let Some(status) = &status {
                     crate::server::note_shipped(status, n);
+                    if let Ok(Some(cursor)) = db.load_ship_cursor() {
+                        if let Ok(left) = db.count_unshipped_text(cursor) {
+                            crate::server::set_ship_backlog(status, left);
+                        }
+                    }
                 }
                 tracing::info!(captures = n, "naar Foundation Gateway verzonden")
             }
             // Nooit fataal: de opname loopt door en de cursor bewaart de achterstand.
-            Err(e) => tracing::warn!(error = format!("{e:#}"), "shippen mislukt; volgende ronde opnieuw"),
+            Err(e) => tracing::warn!(
+                error = format!("{e:#}"),
+                "shippen mislukt; volgende ronde opnieuw"
+            ),
         }
 
         tokio::select! {
@@ -162,13 +175,13 @@ pub async fn run(
 
 #[cfg(test)]
 mod tests {
-    use chrono::{DateTime, Utc};
     use super::*;
     use crate::store::NewCapture;
+    use axum::Router;
     use axum::extract::State;
     use axum::http::{HeaderMap, StatusCode};
     use axum::routing::post;
-    use axum::Router;
+    use chrono::{DateTime, Utc};
     use std::sync::Mutex;
 
     #[derive(Clone, Default)]
@@ -182,7 +195,10 @@ mod tests {
         if *rx.fail.lock().unwrap() {
             return StatusCode::UNPROCESSABLE_ENTITY;
         }
-        rx.bodies.lock().unwrap().push(serde_json::from_str(&body).expect("geldig JSON"));
+        rx.bodies
+            .lock()
+            .unwrap()
+            .push(serde_json::from_str(&body).expect("geldig JSON"));
         rx.auth.lock().unwrap().push(
             headers
                 .get("authorization")
@@ -195,7 +211,9 @@ mod tests {
 
     async fn fake_gateway() -> (String, Received) {
         let rx = Received::default();
-        let app = Router::new().route("/api/ingest/capture", post(ingest)).with_state(rx.clone());
+        let app = Router::new()
+            .route("/api/ingest/capture", post(ingest))
+            .with_state(rx.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move {
@@ -237,11 +255,17 @@ mod tests {
         let client = reqwest::Client::new();
 
         seed(&db, 1_000, "oud", "historie die niet mee mag");
-        assert_eq!(ship_once(&client, &cfg, Some("geheim"), &db).await.unwrap(), 0);
+        assert_eq!(
+            ship_once(&client, &cfg, Some("geheim"), &db).await.unwrap(),
+            0
+        );
         assert!(received.bodies.lock().unwrap().is_empty());
 
         seed(&db, 2_000, "code", "nieuwe regel tekst");
-        assert_eq!(ship_once(&client, &cfg, Some("geheim"), &db).await.unwrap(), 1);
+        assert_eq!(
+            ship_once(&client, &cfg, Some("geheim"), &db).await.unwrap(),
+            1
+        );
         {
             let bodies = received.bodies.lock().unwrap();
             assert_eq!(bodies.len(), 1);
@@ -249,8 +273,18 @@ mod tests {
             assert_eq!(bodies[0]["source"], "capture-rs");
             assert_eq!(bodies[0]["title"], "code — venster");
             assert_eq!(bodies[0]["tags"][0], "code");
-            assert!(bodies[0]["url"].as_str().unwrap().starts_with("capture://capture/"));
-            assert!(bodies[0]["occurredAt"].as_str().unwrap().starts_with("1970-01-01"));
+            assert!(
+                bodies[0]["url"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("capture://capture/")
+            );
+            assert!(
+                bodies[0]["occurredAt"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("1970-01-01")
+            );
             assert_eq!(received.auth.lock().unwrap()[0], "Bearer geheim");
         }
 
@@ -272,7 +306,12 @@ mod tests {
 
         // Initialiseer de cursor voordat er nieuwe captures zijn.
         assert_eq!(ship_once(&client, &cfg, None, &db).await.unwrap(), 0);
-        seed(&db, 3_000, "code", "moet blijven liggen tot de Gateway terug is");
+        seed(
+            &db,
+            3_000,
+            "code",
+            "moet blijven liggen tot de Gateway terug is",
+        );
 
         *received.fail.lock().unwrap() = true;
         assert!(ship_once(&client, &cfg, None, &db).await.is_err());
@@ -307,7 +346,10 @@ mod tests {
             let bodies = received.bodies.lock().unwrap();
             assert_eq!(bodies.len(), 1);
             assert_eq!(bodies[0]["content"], "wel tekst");
-            assert_eq!(bodies[0]["url"], format!("capture://capture/{}-{}", 4_100, tekst_id));
+            assert_eq!(
+                bodies[0]["url"],
+                format!("capture://capture/{}-{}", 4_100, tekst_id)
+            );
         }
 
         // Tweede ronde: niets meer te doen, ook de lege niet opnieuw.
@@ -337,7 +379,10 @@ mod tests {
         keys.sort_unstable();
 
         // Toegestaan voor de capture-entry-point — en géén veld meer.
-        assert_eq!(keys, ["content", "occurredAt", "source", "tags", "title", "url"]);
+        assert_eq!(
+            keys,
+            ["content", "occurredAt", "source", "tags", "title", "url"]
+        );
         // Verplicht: content én source.
         assert_eq!(payload["content"], "tekst");
         assert_eq!(payload["source"], "capture-rs");

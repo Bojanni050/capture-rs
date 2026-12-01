@@ -68,6 +68,10 @@ pub struct ShipConfig {
     /// (legacy: `CHRONICLE_INGEST_TOKEN`, `STASH_AUTH_TOKEN`).
     pub auth_token: Option<String>,
     pub interval_secs: f64,
+    /// Kwam deze stand uit `ship_state.json` in plaats van uit de config?
+    /// Niet in het bestand: het is een uitkomst, geen instelling.
+    #[serde(skip)]
+    pub resumed_from_state: bool,
 }
 
 impl Default for ShipConfig {
@@ -77,6 +81,7 @@ impl Default for ShipConfig {
             endpoint: "http://100.65.0.15:4577/api/ingest/capture".into(),
             auth_token: None,
             interval_secs: 300.0,
+            resumed_from_state: false,
         }
     }
 }

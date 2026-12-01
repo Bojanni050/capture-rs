@@ -394,6 +394,7 @@ src/
   server/     axum: JSON-API en de ingebouwde webpagina
   browser.rs  bridge naar de browserextensie (alleen extensies, alleen 127.0.0.1)
   ship.rs     optionele shipper naar Foundation, met cursor in SQLite
+  ship_state.rs onthoudt dat de shipper aan stond (overleeft een upgrade)
   pipeline.rs de opnamelus die alles aan elkaar knoopt
 browser-extension/  MV3-extensie: domein + wachtwoordveld van het actieve tabblad
 ```
@@ -412,6 +413,17 @@ in [`docs/foundation-gateway.md`](docs/foundation-gateway.md).
 
 - De **eerste keer** begint de shipper bij de nieuwste capture, niet bij de
   hele historie.
+- **Hervatten na een upgrade**: Capture onthoudt endpoint, interval en de
+  (met Windows DPAPI versleutelde) token in `data/ship_state.json`, naast de
+  database. Ontbreekt de `[ship]`-sectie daarna — bijvoorbeeld omdat een
+  herinstallatie `capture.toml` niet meenam — dan hervat de shipper met die
+  stand, logt hij dat, en loopt de achterstand mee in de eerstvolgende ronde.
+  Staat `[ship]` er wél met `enabled = false`, dan is dat een bewuste keuze en
+  blijft hij uit.
+- `/api/status` toont naast `ship_enabled` ook `ship_origin` (`config`,
+  `state` of `off`) en `ship_backlog`: het aantal captures dat nog op
+  Foundation wacht. `capture doctor` waarschuwt als die wachtrij groeit
+  terwijl de shipper uit staat.
 - Een cursor in SQLite schuift pas op nadat Foundation de POST met 2xx
   bevestigde; bij een storing gaat dezelfde batch de volgende ronde opnieuw.
 - Dedup op de capture-url (`capture://capture/<id>`): Foundation updatet een

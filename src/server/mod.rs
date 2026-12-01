@@ -55,6 +55,10 @@ pub struct SystemStatus {
     pub ship_total: u64,
     pub ship_last_count: Option<usize>,
     pub ship_last_at: Option<i64>,
+    /// Nog niet verzonden captures met tekst (0 = bij).
+    pub ship_backlog: i64,
+    /// "config", "state" (hervat uit ship_state.json) of "off".
+    pub ship_origin: String,
     pub uia_enabled: bool,
     /// Of UIA echt gestart is (niet alleen aangevinkt in de config).
     pub uia_active: bool,
@@ -127,6 +131,14 @@ impl SystemStatus {
             ship_total: 0,
             ship_last_count: None,
             ship_last_at: None,
+            ship_backlog: 0,
+            ship_origin: if !cfg.ship.enabled {
+                "off".to_string()
+            } else if cfg.ship.resumed_from_state {
+                "state".to_string()
+            } else {
+                "config".to_string()
+            },
             uia_enabled: cfg.uia.enabled,
             uia_active: false,
             ocr_enabled: cfg.ocr.enabled,
@@ -188,6 +200,13 @@ pub fn note_shipped(status: &SharedStatus, count: usize) {
     s.ship_total += count as u64;
     s.ship_last_count = Some(count);
     s.ship_last_at = Some(Local::now().timestamp());
+}
+
+/// Hoeveel er nog in de wachtrij staat; wordt na elke ronde bijgewerkt en bij
+/// het opstarten gezet, zodat "shipper uit" met een berg onverzonden werk
+/// zichtbaar is in `/api/status`.
+pub fn set_ship_backlog(status: &SharedStatus, backlog: i64) {
+    lock(status).ship_backlog = backlog;
 }
 
 /// Fouten netjes als JSON teruggeven in plaats van een kale 500.

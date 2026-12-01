@@ -16,6 +16,7 @@ mod ocr;
 mod pipeline;
 mod server;
 mod ship;
+mod ship_state;
 mod store;
 mod tray;
 mod uia;
@@ -298,7 +299,7 @@ async fn run() -> Result<()> {
     logs::startup("autostart-migratie klaar");
 
     logs::startup("config laden");
-    let (cfg, cfg_path) = Config::load(cli.config.as_deref())?;
+    let (mut cfg, cfg_path) = Config::load(cli.config.as_deref())?;
     if cfg_path.exists() {
         logs::startup(&format!("config geladen: {}", cfg_path.display()));
     } else {
@@ -308,6 +309,20 @@ async fn run() -> Result<()> {
             "geen configbestand, standaardwaarden actief: {}",
             cfg_path.display()
         ));
+    }
+
+    // Herstelt de shipper als `[ship]` uit de config verdwenen is (upgrade,
+    // herinstallatie) maar hij daarvoor aantoonbaar aan stond. Faalt dit, dan
+    // blijft de config leidend — nooit een reden om niet op te nemen.
+    match ship_state::resume(&mut cfg, &cfg_path) {
+        Ok(ship_state::Origin::State) => {
+            logs::startup("shipper hervat uit ship_state.json (geen [ship]-sectie in de config)")
+        }
+        Ok(_) => {}
+        Err(e) => logs::startup(&format!("scheepsstand negeren: {e:#}")),
+    }
+    if cfg.ship.enabled && cfg.ship.resolved_token().is_none() {
+        logs::startup("LET OP: shipper aan maar geen token — Foundation weigert alles");
     }
 
     match command {
@@ -478,6 +493,22 @@ async fn cmd_start(
     // je anders in de terminal zou aflezen.
     let shared_status = Arc::new(RwLock::new(server::SystemStatus::new(&cfg, true)));
     server::set_console_hidden(&shared_status, hide_console);
+
+    // Wachtrij zichtbaar maken: "shipper uit" is anders niet te onderscheiden
+    // van "shipper uit terwijl er een week aan werk ligt" (2026-12-01).
+    if let Ok(Some(cursor)) = db.load_ship_cursor() {
+        let backlog = db.count_unshipped_text(cursor).unwrap_or(0);
+        server::set_ship_backlog(&shared_status, backlog);
+        if backlog > 0 {
+            logs::startup(&format!("{backlog} captures wachten op Foundation"));
+            if !cfg.ship.enabled {
+                tracing::warn!(
+                    wachtrij = backlog,
+                    "shipper staat uit terwijl er onverzonden captures zijn; zet [ship] enabled = true in de config"
+                );
+            }
+        }
+    }
 
     // Bouw server state mét embeddings store (optioneel) voor API.
     let embeddings_store = if cfg.embeddings.enabled {
@@ -996,18 +1027,38 @@ fn cmd_doctor(cfg: Config, cfg_path: &std::path::Path) -> Result<()> {
         "Foundation       {}",
         if cfg.ship.enabled {
             format!(
-                "aan → {} (token: {})",
+                "aan → {} (token: {}{})",
                 cfg.ship.endpoint,
                 if cfg.ship.resolved_token().is_some() {
                     "ingesteld"
                 } else {
                     "ONTBREEKT"
+                },
+                if cfg.ship.resumed_from_state {
+                    ", hervat uit ship_state.json"
+                } else {
+                    ""
                 }
             )
         } else {
             "uit (alles blijft lokaal)".to_string()
         }
     );
+    if let Ok((db, _)) = open_store(&cfg) {
+        if let Ok(Some(cursor)) = db.load_ship_cursor() {
+            let backlog = db.count_unshipped_text(cursor).unwrap_or(0);
+            if backlog > 0 {
+                println!(
+                    "                 {backlog} captures wachten nog op Foundation{}",
+                    if cfg.ship.enabled {
+                        ""
+                    } else {
+                        " — shipper staat uit!"
+                    }
+                );
+            }
+        }
+    }
 
     println!();
     if let Err(e) = proef_uia(&cfg) {

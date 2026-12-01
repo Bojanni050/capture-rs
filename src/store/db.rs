@@ -990,6 +990,20 @@ impl Db {
                 r.get(0)
             })?)
     }
+
+    /// Hoeveel verstuurbare captures er nog vóór de cursor liggen. Puur
+    /// zichtbaarheid: zonder dit is "shipper staat uit" niet te onderscheiden
+    /// van "shipper staat uit en er wacht een week aan werk".
+    pub fn count_unshipped_text(&self, since_id: i64) -> Result<i64> {
+        Ok(self.lock().query_row(
+            "SELECT COUNT(*)
+             FROM captures c
+             JOIN captures_fts f ON f.rowid = c.id
+             WHERE c.id > ?1 AND c.kind = 'text' AND TRIM(f.text) <> ''",
+            params![since_id],
+            |r| r.get(0),
+        )?)
+    }
 }
 
 /// Voegt de gedeelde WHERE-filters toe aan zowel zoeken als bladeren.
@@ -1378,5 +1392,18 @@ mod tests {
             .unwrap();
         assert_eq!(hits[0].source, "uia");
         assert_eq!(db.capture(hits[0].id).unwrap().unwrap().source, "uia");
+    }
+
+    #[test]
+    fn wachtrij_telt_alleen_tekst_na_de_cursor() {
+        let db = Db::open_in_memory().unwrap();
+        let eerste = seed(&db, 1000, "code", "main.rs", "regel een", "text");
+        seed(&db, 2000, "code", "main.rs", "regel twee", "text");
+        seed(&db, 3000, "code", "main.rs", "   ", "text");
+        seed(&db, 4000, "vlc", "film", "", "image");
+
+        assert_eq!(db.count_unshipped_text(0).unwrap(), 2);
+        assert_eq!(db.count_unshipped_text(eerste).unwrap(), 1);
+        assert_eq!(db.count_unshipped_text(4000).unwrap(), 0);
     }
 }
